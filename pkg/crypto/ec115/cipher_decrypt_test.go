@@ -3,6 +3,7 @@ package ec115
 import (
 	"bytes"
 	"crypto/aes"
+	"crypto/cipher"
 	"encoding/binary"
 	"strings"
 	"testing"
@@ -10,15 +11,28 @@ import (
 	"github.com/pierrec/lz4/v4"
 )
 
+// newFixedCipher returns an EcdhCipher with deterministic key/iv material so the
+// decryption of a given non-ECDH body is reproducible. NewEcdhCipher derives a
+// fresh random key per call, which made the rejection test below flaky: with
+// some keys the garbage plaintext happens to form a lz4 block the decoder accepts.
+func newFixedCipher() *EcdhCipher {
+	key := make([]byte, 32)
+	iv := make([]byte, aes.BlockSize)
+	for i := range key {
+		key[i] = byte(0x11 + i)
+	}
+	for i := range iv {
+		iv[i] = byte(0xA0 + i)
+	}
+	return &EcdhCipher{key: key, iv: iv}
+}
+
 // Decrypt must reject a non-ECDH body (e.g. a short plain-text error response from
 // the 115 gateway) with a diagnosable error instead of a panic. Before the fix the
 // unvalidated length prefix decoded to a value larger than the body and the slice
 // panicked with "slice bounds out of range [:N] with capacity 144".
 func TestDecryptRejectsNonEcdhShortBody(t *testing.T) {
-	c, err := NewEcdhCipher()
-	if err != nil {
-		t.Fatalf("NewEcdhCipher: %v", err)
-	}
+	c := newFixedCipher()
 	for name, body := range map[string][]byte{
 		"empty":          {},
 		"short-json":     []byte(`{"state":false,"code":910001,"msg":"access too frequent"}`),
@@ -36,6 +50,29 @@ func TestDecryptRejectsNonEcdhShortBody(t *testing.T) {
 			}
 			t.Logf("err = %v", err)
 		})
+	}
+}
+
+// A body whose decryption starts with 00 00 decodes a zero lz4 length. lz4.UncompressBlock
+// accepts an empty source as (0, nil), so without an explicit guard Decrypt would return
+// empty plaintext and a nil error for a non-ECDH response. Build that body deterministically
+// by CBC-encrypting a block that starts with 00 00 under the fixed key.
+func TestDecryptRejectsZeroLengthHeader(t *testing.T) {
+	c := newFixedCipher()
+	block, err := aes.NewCipher(c.key)
+	if err != nil {
+		t.Fatalf("NewCipher: %v", err)
+	}
+	plain := make([]byte, 2*aes.BlockSize) // starts with 00 00 => length header 0
+	body := make([]byte, len(plain))
+	cipher.NewCBCEncrypter(block, c.iv).CryptBlocks(body, plain)
+
+	text, err := c.Decrypt(body)
+	if err == nil {
+		t.Fatalf("Decrypt returned %d bytes with nil error, want zero-length header rejection", len(text))
+	}
+	if !strings.Contains(err.Error(), "zero-length") {
+		t.Errorf("Decrypt error = %v, want zero-length header error", err)
 	}
 }
 

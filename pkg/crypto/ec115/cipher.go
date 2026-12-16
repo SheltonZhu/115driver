@@ -155,6 +155,12 @@ func (c *EcdhCipher) Decrypt(cipherText []byte) (text []byte, e error) {
 		return nil, errors.New("ecdh: ciphertext too short to contain length header")
 	}
 	length := int(lz4Block[0]) + int(lz4Block[1])<<8
+	// A real ECDH payload always carries at least one lz4 byte. A zero header means
+	// the body decrypted to garbage that happened to start with 00 00; lz4.UncompressBlock
+	// would accept the empty slice as (0, nil) and silently return empty plaintext.
+	if length == 0 {
+		return nil, errors.New("ecdh: zero-length lz4 header: response is not an ECDH payload")
+	}
 	if 2+length > len(lz4Block) {
 		return nil, fmt.Errorf("ecdh: invalid length header %d (ciphertext %d bytes): response is not an ECDH payload", length, len(lz4Block))
 	}
