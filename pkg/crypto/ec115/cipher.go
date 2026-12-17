@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"math/big"
@@ -145,7 +146,24 @@ func (c *EcdhCipher) Decrypt(cipherText []byte) (text []byte, e error) {
 	mode := cipher.NewCBCDecrypter(block, c.iv)
 	mode.CryptBlocks(lz4Block, cipherText)
 
+	// The first two plaintext bytes are the lz4 compressed length. For a non-ECDH
+	// body (e.g. a short JSON/HTML error page from the gateway) they decrypt to
+	// garbage, and slicing lz4Block[2:length+2] panics with "slice bounds out of
+	// range" (recovered into an opaque error). Validate first and report a
+	// diagnosable error instead of relying on the panic.
+	if len(lz4Block) < 2 {
+		return nil, errors.New("ecdh: ciphertext too short to contain length header")
+	}
 	length := int(lz4Block[0]) + int(lz4Block[1])<<8
+	// A real ECDH payload always carries at least one lz4 byte. A zero header means
+	// the body decrypted to garbage that happened to start with 00 00; lz4.UncompressBlock
+	// would accept the empty slice as (0, nil) and silently return empty plaintext.
+	if length == 0 {
+		return nil, errors.New("ecdh: zero-length lz4 header: response is not an ECDH payload")
+	}
+	if 2+length > len(lz4Block) {
+		return nil, fmt.Errorf("ecdh: invalid length header %d (ciphertext %d bytes): response is not an ECDH payload", length, len(lz4Block))
+	}
 	text = make([]byte, 0x2000)
 	l, err := lz4.UncompressBlock(lz4Block[2:length+2], text)
 	if err != nil {
