@@ -435,6 +435,13 @@ Contributions are welcome! Please feel free to submit a Pull Request.
         </a>
     </td>
     <td align="center">
+        <a href="https://github.com/SwenChan">
+            <img src="https://avatars.githubusercontent.com/u/8899070?v=4" width="100;" alt="SwenChan"/>
+            <br />
+            <sub><b>SwenChan</b></sub>
+        </a>
+    </td>
+    <td align="center">
         <a href="https://github.com/xhofe">
             <img src="https://avatars.githubusercontent.com/u/36558727?v=4" width="100;" alt="xhofe"/>
             <br />
@@ -446,13 +453,6 @@ Contributions are welcome! Please feel free to submit a Pull Request.
             <img src="https://avatars.githubusercontent.com/u/1362137?v=4" width="100;" alt="Ovear"/>
             <br />
             <sub><b>Ovear</b></sub>
-        </a>
-    </td>
-    <td align="center">
-        <a href="https://github.com/SwenChan">
-            <img src="https://avatars.githubusercontent.com/u/8899070?v=4" width="100;" alt="SwenChan"/>
-            <br />
-            <sub><b>SwenChan</b></sub>
         </a>
     </td>
     <td align="center">
