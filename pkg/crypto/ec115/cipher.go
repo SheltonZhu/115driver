@@ -12,7 +12,6 @@ import (
 	"hash/crc32"
 	"math/big"
 
-	"github.com/aead/ecdh"
 	"github.com/andreburgaud/crypt2go/ecb"
 	"github.com/andreburgaud/crypt2go/padding"
 	"github.com/pierrec/lz4/v4"
@@ -63,38 +62,39 @@ type EcdhCipher struct {
 	pubKey []byte
 }
 
-// NewEcdhCipher 新建EcdhCipher
-func NewEcdhCipher() (*EcdhCipher, error) {
-	x := big.NewInt(0).SetBytes(remotePubKey[:p224BaseLen])
-	y := big.NewInt(0).SetBytes(remotePubKey[p224BaseLen:])
-	remotePublic := ecdh.Point{X: x, Y: y}
-
-	p224 := ecdh.Generic(elliptic.P224())
-	private, public, err := p224.GenerateKey(rand.Reader)
+func newEcdhCipherFromKey(curve elliptic.Curve, priv []byte, pubX, pubY *big.Int) (*EcdhCipher, error) {
+	rx := new(big.Int).SetBytes(remotePubKey[:p224BaseLen])
+	ry := new(big.Int).SetBytes(remotePubKey[p224BaseLen:])
 
 	buf := make([]byte, p224BaseLen)
-	switch p := public.(type) {
-	case ecdh.Point:
-		p.X.FillBytes(buf)
-		if big.NewInt(0).And(p.Y, big.NewInt(1)).Cmp(big.NewInt(1)) == 0 {
-			buf = append([]byte{p224BaseLen + 1, 0x03}, buf...)
-		} else {
-			buf = append([]byte{p224BaseLen + 1, 0x02}, buf...)
-		}
-	default:
-		return nil, fmt.Errorf("错误的public key类型")
+	pubX.FillBytes(buf)
+	if pubY.Bit(0) == 1 {
+		buf = append([]byte{p224BaseLen + 1, 0x03}, buf...)
+	} else {
+		buf = append([]byte{p224BaseLen + 1, 0x02}, buf...)
 	}
+
+	// FillBytes preserves leading 0x00 bytes so secret is always fixed-width
+	// 28 bytes (SEC 1 §2.3.5), matching the 115 upload-init server.
+	sx, _ := curve.ScalarMult(rx, ry, priv)
+	secret := make([]byte, p224BaseLen)
+	sx.FillBytes(secret)
+
+	return &EcdhCipher{
+		key:    secret[:aes.BlockSize],
+		iv:     secret[len(secret)-aes.BlockSize:],
+		pubKey: buf,
+	}, nil
+}
+
+// NewEcdhCipher 新建EcdhCipher
+func NewEcdhCipher() (*EcdhCipher, error) {
+	curve := elliptic.P224()
+	priv, pubX, pubY, err := elliptic.GenerateKey(curve, rand.Reader)
 	if err != nil {
 		return nil, err
 	}
-
-	secret := p224.ComputeSecret(private, remotePublic)
-
-	cipher := new(EcdhCipher)
-	cipher.key = secret[:aes.BlockSize]
-	cipher.iv = secret[len(secret)-aes.BlockSize:]
-	cipher.pubKey = buf
-	return cipher, nil
+	return newEcdhCipherFromKey(curve, priv, pubX, pubY)
 }
 
 // Encrypt 加密
